@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Zed / Claude Code 会话工作台",
+    "description": "把本机所有 DSH 会话和 Claude Code 会话（CLI / VS Code / Zed ACP）汇总到一个页面：跨工作区总览、中文正文搜索、Zed 改名同步、页内终端恢复与确认后归档。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

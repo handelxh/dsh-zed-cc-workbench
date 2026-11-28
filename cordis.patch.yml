@@ -1,0 +1,3 @@
+- insert:
+    - id: all-sessions
+      name: 'dsh-zed-cc-workbench'

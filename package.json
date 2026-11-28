@@ -1,0 +1,56 @@
+{
+  "name": "dsh-zed-cc-workbench",
+  "version": "2.0.0",
+  "private": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/handelxh/dsh-zed-cc-workbench.git"
+  },
+  "homepage": "https://github.com/handelxh/dsh-zed-cc-workbench",
+  "bugs": {
+    "url": "https://github.com/handelxh/dsh-zed-cc-workbench/issues"
+  },
+  "description": "Zed / Claude Code 会话工作台：跨工作区会话总览、中文正文搜索、Zed 线程改名同步、Claude Code 会话与页内终端恢复。",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "sessions",
+    "claude-code"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Zed / Claude Code session workbench",
+    "description": "One page for every local DSH session plus Claude Code sessions (CLI / VS Code / Zed ACP): cross-workspace overview, Chinese message-text search, Zed rename sync, in-page terminal resume and confirmed archiving.",
+    "detail": "docs/DETAIL.md"
+  }
+}
