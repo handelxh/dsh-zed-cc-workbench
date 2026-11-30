@@ -736,6 +736,7 @@ export function installDeleteRoute(ctx, deps = {}) {
   const locateDsh = typeof deps.findDshSessionDir === 'function' ? deps.findDshSessionDir : findDshSessionDir;
   const locateCc = typeof deps.findClaudeSessionFile === 'function' ? deps.findClaudeSessionFile : findClaudeSessionFile;
   let installed = false;
+  let disposeRoute;
   const install = () => {
     if (installed) return;
     let raw;
@@ -746,7 +747,8 @@ export function installDeleteRoute(ctx, deps = {}) {
     }
     if (!raw || typeof raw.register !== 'function') return;
     installed = true;
-    raw.register({
+    const route = {
+      kind: 'exact',
       method: 'POST',
       path: DELETE_ROUTE,
       handler: async (req, res) => {
@@ -842,7 +844,34 @@ export function installDeleteRoute(ctx, deps = {}) {
 
         sendJson(res, 200, { ok: true, kind, id, trashedTo: moved.trashedTo });
       },
-    });
+    };
+    const register = () => {
+      let called = false;
+      try {
+        const dispose = raw.register(route);
+        const cleanup = () => {
+          if (called) return;
+          called = true;
+          try { dispose?.(); } catch {}
+        };
+        disposeRoute = cleanup;
+        return cleanup;
+      } catch (error) {
+        // A duplicate registration must not abort plugin activation: report it
+        // and leave the single existing route in place.
+        ctx.logger?.warn?.(`all-sessions: delete route registration failed: ${String(error)}`);
+        const noop = () => {};
+        disposeRoute = noop;
+        return noop;
+      }
+    };
+    if (typeof ctx.effect === 'function') ctx.effect(register, 'all-sessions: delete route');
+    else disposeRoute = register();
+  };
+  install.dispose = () => {
+    installed = false;
+    try { disposeRoute?.(); } catch {}
+    disposeRoute = undefined;
   };
   install();
   return install;

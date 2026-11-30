@@ -101,6 +101,7 @@ const { installDeleteRoute } = await import('../index.js');
 test('route rejects unauthenticated calls before touching the body', async () => {
   const harness = makeHarness({ rejection: 401 });
   installDeleteRoute(harness.ctx)();
+  assert.equal(harness.route.kind, 'exact', 'DSH web routes must declare an exact kind');
   const result = await callRoute(harness.route, { kind: 'dsh', id: 'session-x' });
   assert.equal(result.status, 401);
 });
@@ -281,6 +282,56 @@ test('route answers 500 partial with the kept trash copy when the source removal
     assert.equal(result.body.trashedTo, trashedTo);
     assert.equal(fs.existsSync(dir), true, 'source is left for manual recovery');
   });
+});
+
+test('route registration is owned by the plugin effect and disposes once', () => {
+  let cleanedUp = 0;
+  let disposed = 0;
+  const ctx = {
+    logger: { warn() {}, info() {} },
+    effect: (run) => {
+      const cleanup = run();
+      return () => { cleanedUp += 1; cleanup?.(); };
+    },
+    on() { return () => {}; },
+    get(name) {
+      if (name === 'webServer' || name === 'httpServer') {
+        return { register() { return () => { disposed += 1; }; } };
+      }
+      if (name === 'connection') return { requestRejection: () => undefined };
+      if (name === 'agents') return { get: () => undefined };
+      return undefined;
+    },
+  };
+  const install = installDeleteRoute(ctx);
+  assert.equal(typeof install.dispose, 'function');
+  install.dispose();
+  assert.equal(disposed, 1, 'the route disposer must be called when the plugin unloads');
+  install.dispose();
+  assert.equal(disposed, 1, 'dispose must be idempotent');
+});
+
+test('a duplicate route registration is logged instead of aborting activation', () => {
+  const warnings = [];
+  const ctx = {
+    logger: { warn(message) { warnings.push(String(message)); }, info() {} },
+    effect: (run) => run(),
+    on() { return () => {}; },
+    get(name) {
+      if (name === 'webServer' || name === 'httpServer') {
+        return {
+          register() {
+            const error = new Error('webserver: duplicate undefined route "/plugins/dsh-zed-cc-workbench/delete"');
+            throw error;
+          },
+        };
+      }
+      if (name === 'connection') return { requestRejection: () => undefined };
+      return undefined;
+    },
+  };
+  assert.doesNotThrow(() => installDeleteRoute(ctx));
+  assert.equal(warnings.some((message) => /duplicate|registration failed/i.test(message)), true);
 });
 
 test('route does not register twice on repeated service events', async () => {
