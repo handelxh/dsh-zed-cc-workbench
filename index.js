@@ -550,6 +550,293 @@ export async function syncClaudeSessions(ctx = {}) {
   return true;
 }
 
+const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/;
+
+/**
+ * Session ids are a single path segment. Reject anything that could escape the
+ * bucket directory or name a file outside the session stores.
+ */
+export function isSafeSessionId(id) {
+  if (typeof id !== 'string') return false;
+  if (id.includes('..') || id.includes('/') || id.includes('\\')) return false;
+  return SAFE_SESSION_ID.test(id);
+}
+
+/** Locate `<DSH_HOME>/sessions/<bucket>/<id>/` for a session id. */
+export function findDshSessionDir(sessionId, root = sessionsRoot()) {
+  let buckets;
+  try {
+    buckets = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const bucket of buckets) {
+    if (!bucket.isDirectory()) continue;
+    const candidate = path.join(root, bucket.name, sessionId);
+    try {
+      if (fs.statSync(candidate).isDirectory()) return candidate;
+    } catch {}
+  }
+  return null;
+}
+
+/** Locate the Claude Code transcript `<id>.jsonl` under ~/.claude/projects. */
+export function findClaudeSessionFile(sessionId, root = claudeProjectsRoot()) {
+  const target = `${sessionId}.jsonl`;
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) stack.push(full);
+      else if (entry.isFile() && entry.name === target) return full;
+    }
+  }
+  return null;
+}
+
+export function trashRoot(home = dshHome()) {
+  return path.join(home, 'storages', 'deleted-sessions');
+}
+
+/**
+ * Move a session directory or transcript into the local trash so the user can
+ * still recover it by hand. Layout: deleted-sessions/<timestamp>/<session-id>.
+ * Never deletes the payload outright; a failed move leaves the source in place.
+ */
+export function moveToTrash(sourcePath, home = dshHome(), label = path.basename(sourcePath), io = fs) {
+  if (!io.existsSync(sourcePath)) {
+    const error = new Error(`session storage not found: ${sourcePath}`);
+    error.code = 'ENOENT';
+    throw error;
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const container = path.join(trashRoot(home), stamp);
+  try {
+    io.mkdirSync(container, { recursive: true });
+  } catch (error) {
+    // An unwritable recycle folder must surface as a server failure, not as a
+    // "session busy" answer; the source is still untouched at this point.
+    error.code = 'ETRASH';
+    throw error;
+  }
+  let entryName = label;
+  try {
+    if (io.statSync(sourcePath).isFile() && path.extname(sourcePath)) entryName += path.extname(sourcePath);
+  } catch {}
+  let target = path.join(container, entryName);
+  for (let attempt = 1; io.existsSync(target); attempt += 1) target = path.join(container, `${entryName}-${attempt}`);
+  try {
+    io.renameSync(sourcePath, target);
+  } catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+    io.cpSync(sourcePath, target, { recursive: true });
+    try {
+      io.rmSync(sourcePath, { recursive: true, force: true });
+    } catch (removeError) {
+      // A partial source removal cannot be rolled back. Keep the complete trash
+      // copy (the only full recovery path) and report the failure with its path
+      // instead of deleting the copy and losing data twice.
+      const error = new Error('session source removal failed after copy');
+      error.code = 'EPARTIAL';
+      error.trashedTo = target;
+      error.cause = removeError;
+      throw error;
+    }
+  }
+  return { trashedTo: target };
+}
+
+const WEB_SERVER_KEYS = ['webServer', 'httpServer'];
+const DELETE_ROUTE = '/plugins/dsh-zed-cc-workbench/delete';
+const DELETE_BODY_LIMIT = 16 * 1024;
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  res.end(JSON.stringify(payload));
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    const fail = (code) => {
+      const error = new Error(code === 413 ? 'request body is too large' : 'invalid request body');
+      error.status = code;
+      reject(error);
+    };
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > DELETE_BODY_LIMIT) {
+        fail(413);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.once('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8').trim();
+        const value = text === '' ? {} : JSON.parse(text);
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('body');
+        resolve(value);
+      } catch {
+        fail(400);
+      }
+    });
+    req.once('error', () => fail(400));
+    req.once('aborted', () => fail(400));
+  });
+}
+
+function runningAgent(ctx, sessionId) {
+  let agents;
+  try {
+    agents = ctx.get('agents');
+  } catch {
+    agents = undefined;
+  }
+  // Fail closed: without the agent registry this Host cannot prove the session
+  // is stopped, and deleting a live session would lose an in-flight turn.
+  if (!agents || typeof agents.get !== 'function') return { unavailable: true };
+  let agent;
+  try {
+    agent = agents.get(sessionId);
+  } catch {
+    return { unavailable: true };
+  }
+  if (!agent || !agent.status) return {};
+  if (agent.status === 'idle' || agent.status === 'stopped') return {};
+  return { blocked: true, status: String(agent.status) };
+}
+
+/** Busy-file markers a session directory can hold on Windows. */
+function isBusy(error) {
+  return Boolean(error) && ['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(error.code);
+}
+
+/**
+ * Register the delete route on the Host web server. Registration is retried
+ * whenever a candidate web-server service appears, mirroring how sibling
+ * plugins attach their own routes.
+ */
+export function installDeleteRoute(ctx, deps = {}) {
+  const move = typeof deps.moveToTrash === 'function' ? deps.moveToTrash : moveToTrash;
+  const syncDsh = typeof deps.syncMessageDigest === 'function' ? deps.syncMessageDigest : syncMessageDigest;
+  const syncCc = typeof deps.syncClaudeSessions === 'function' ? deps.syncClaudeSessions : syncClaudeSessions;
+  const locateDsh = typeof deps.findDshSessionDir === 'function' ? deps.findDshSessionDir : findDshSessionDir;
+  const locateCc = typeof deps.findClaudeSessionFile === 'function' ? deps.findClaudeSessionFile : findClaudeSessionFile;
+  let installed = false;
+  const install = () => {
+    if (installed) return;
+    let raw;
+    try {
+      raw = ctx.get(WEB_SERVER_KEYS[0]) ?? ctx.get(WEB_SERVER_KEYS[1]);
+    } catch {
+      return;
+    }
+    if (!raw || typeof raw.register !== 'function') return;
+    installed = true;
+    raw.register({
+      method: 'POST',
+      path: DELETE_ROUTE,
+      handler: async (req, res) => {
+        let connection;
+        try {
+          connection = ctx.get('connection');
+        } catch {
+          connection = undefined;
+        }
+        const rejection = connection === undefined ? 503 : connection.requestRejection(req);
+        if (rejection !== undefined) {
+          sendJson(res, rejection, {
+            error: rejection === 503 ? 'authentication unavailable' : rejection === 401 ? 'unauthorized' : 'forbidden',
+          });
+          return;
+        }
+
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (error) {
+          sendJson(res, error.status || 400, { error: error.message });
+          return;
+        }
+
+        const kind = body.kind === 'cc' ? 'cc' : body.kind === 'dsh' ? 'dsh' : '';
+        const id = typeof body.id === 'string' ? body.id : '';
+        if (!kind) {
+          sendJson(res, 400, { error: 'kind must be "dsh" or "cc"' });
+          return;
+        }
+        if (!isSafeSessionId(id)) {
+          sendJson(res, 400, { error: 'invalid session id' });
+          return;
+        }
+        const agentState = runningAgent(ctx, id);
+        if (agentState.unavailable) {
+          sendJson(res, 503, { error: 'agent state unavailable', code: 'unavailable' });
+          return;
+        }
+        if (agentState.blocked) {
+          sendJson(res, 409, { error: 'session is busy', code: 'running', status: agentState.status });
+          return;
+        }
+
+        const source = kind === 'dsh' ? locateDsh(id) : locateCc(id);
+        if (source === null) {
+          sendJson(res, 404, { error: 'session storage not found', code: 'missing' });
+          return;
+        }
+
+        let moved;
+        try {
+          moved = move(source, dshHome(), id);
+        } catch (error) {
+          if (error && error.code === 'EPARTIAL') {
+            ctx.logger?.warn?.(`all-sessions: partial move kept a trash copy for ${id}: ${String(error)}`);
+            sendJson(res, 500, { error: 'session source removal failed', code: 'partial', trashedTo: error.trashedTo });
+            return;
+          }
+          if (isBusy(error)) {
+            sendJson(res, 409, { error: 'session storage is in use', code: 'busy' });
+            return;
+          }
+          if (error && error.code === 'ENOENT') {
+            sendJson(res, 404, { error: 'session storage not found', code: 'missing' });
+            return;
+          }
+          ctx.logger?.warn?.(`all-sessions: delete failed for ${id}: ${String(error)}`);
+          sendJson(res, 500, { error: 'delete failed', code: 'failed' });
+          return;
+        }
+
+        // Drop the session from the search digests; failure here must not undo
+        // a successful move.
+        try {
+          if (kind === 'dsh') await syncDsh(ctx);
+          else await syncCc(ctx);
+        } catch (error) {
+          ctx.logger?.warn?.(`all-sessions: digest rebuild after delete failed: ${String(error)}`);
+        }
+
+        sendJson(res, 200, { ok: true, kind, id, trashedTo: moved.trashedTo });
+      },
+    });
+  };
+  install();
+  return install;
+}
+
 export function apply(ctx) {
   let stopped = false;
   let lastPayload = '';
@@ -604,6 +891,13 @@ export function apply(ctx) {
   claudeStart.unref?.();
   const claudeTimer = setInterval(() => { void claudeTick(); }, CLAUDE_POLL_MS);
   claudeTimer.unref?.();
+
+  const install = installDeleteRoute(ctx);
+  try {
+    ctx.on?.('internal/service', (name) => {
+      if (WEB_SERVER_KEYS.includes(name)) install();
+    });
+  } catch {}
 
   ctx.effect(() => () => {
     stopped = true;

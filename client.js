@@ -143,6 +143,40 @@ window.__ModuleLoader__.load({
       } catch {}
     }
 
+    // Deleted sessions stay hidden until DSH drops them from its own catalog
+    // (which happens on restart). Persist the ids so a page reload does not
+    // resurrect a ghost row; entries expire after a week.
+    const DELETED_STORAGE_KEY = 'dsh.all-sessions.deleted.v1'
+    const DELETED_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+    function loadDeletedIds() {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return new Set()
+        const raw = window.localStorage.getItem(DELETED_STORAGE_KEY)
+        if (!raw) return new Set()
+        const parsed = JSON.parse(raw)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return new Set()
+        const now = Date.now()
+        const ids = new Set()
+        for (const [id, at] of Object.entries(parsed)) {
+          if (typeof at === 'number' && now - at < DELETED_TTL_MS) ids.add(id)
+        }
+        return ids
+      } catch {
+        return new Set()
+      }
+    }
+
+    function saveDeletedIds(ids) {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return
+        const payload = {}
+        const now = Date.now()
+        for (const id of ids) payload[id] = now
+        window.localStorage.setItem(DELETED_STORAGE_KEY, JSON.stringify(payload))
+      } catch {}
+    }
+
     const dictionaries = {
       zh: {
         panel: '会话工作台',
@@ -193,6 +227,21 @@ window.__ModuleLoader__.load({
         archiveRunningNote: '该会话正在运行，归档会先停止它。',
         unarchiveTitle: '取消归档',
         unarchiveBody: '确定把会话恢复为正常状态',
+        del: '删除',
+        continue: '继续',
+        deleteTitle: '删除会话（第 1 步，共 2 步）',
+        deleteBody: '删除会把该会话的本地存储移动到回收站目录（~/.dsh/storages/deleted-sessions），工作台与 DSH 会话列表中将不再显示。确定继续',
+        deleteTitle2: '再次确认删除',
+        deleteBody2: '这是最后一次确认。删除后不会自动恢复，需要时可到回收站目录手工还原。确认删除',
+        confirmDelete: '确认删除',
+        deleteRunningNote: '该会话正在运行，不能删除；请先停止后再试。',
+        deleteCurrentNote: '这是当前正在查看的会话，请先切换到其他会话再删除。',
+        deleteRunningNote: '该会话正在运行，不能删除；请先停止后再试。',
+        deleteDone: '已删除，可在回收站找回：',
+        deleteBusy: '会话存储被占用（DSH 可能仍持有文件句柄），请完全退出并重启 DSH 后再删。',
+        deleteUnauthorized: '未授权：请重新登录 DSH 后再试。',
+        deleteUnavailable: '无法确认会话是否在运行（Host 的 agent 注册表不可用），已拒绝删除；请重启 DSH 后再试。',
+        deleteFailed: '删除失败：',
         actionFailed: '操作失败：',
         openFailed: '无法打开该会话：',
         unknownDir: '（未记录工作目录）',
@@ -249,6 +298,21 @@ window.__ModuleLoader__.load({
         archiveRunningNote: 'This session is running; archiving stops it first.',
         unarchiveTitle: 'Unarchive session',
         unarchiveBody: 'Restore this session to the normal list',
+        del: 'Delete',
+        continue: 'Continue',
+        deleteTitle: 'Delete session (step 1 of 2)',
+        deleteBody: 'Deleting moves this session\'s local storage to the recycle folder (~/.dsh/storages/deleted-sessions); it disappears from the workbench and the DSH session list. Continue',
+        deleteTitle2: 'Confirm deletion',
+        deleteBody2: 'Final confirmation. This does not restore automatically; recover it by hand from the recycle folder. Delete',
+        confirmDelete: 'Delete permanently',
+        deleteRunningNote: 'This session is running; stop it before deleting.',
+        deleteCurrentNote: 'This is the session you are viewing; switch to another session before deleting.',
+        deleteRunningNote: 'This session is running; stop it before deleting.',
+        deleteDone: 'Deleted. Recover it from: ',
+        deleteBusy: 'The session storage is in use (DSH may still hold a file handle). Quit and restart DSH, then retry.',
+        deleteUnauthorized: 'Not authorized: sign in to DSH again and retry.',
+        deleteUnavailable: 'Cannot confirm whether the session is running (the Host agent registry is unavailable), so the delete was refused. Restart DSH and retry.',
+        deleteFailed: 'Delete failed: ',
         actionFailed: 'Action failed: ',
         openFailed: 'Could not open the session: ',
         unknownDir: '(no working directory recorded)',
@@ -351,6 +415,11 @@ window.__ModuleLoader__.load({
 .all-sessions-dialog-actions button { padding: 6px 14px; border-radius: 7px; border: 1px solid color-mix(in oklab, currentColor 18%, transparent);
   background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 .all-sessions-dialog-actions button[data-primary='true'] { background: #2f6feb; border-color: #2f6feb; color: #fff; }
+.all-sessions-dialog-actions button[data-danger='true'] { background: #c6544f; border-color: #c6544f; color: #fff; }
+.all-sessions-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.all-sessions-action[data-danger='true'] { color: #c6544f; border-color: color-mix(in oklab, #c6544f 38%, transparent); }
+.all-sessions-action[disabled] { opacity: .45; cursor: not-allowed; }
+.all-sessions-notice { margin-top: 8px; font-size: 12.5px; color: #2f7d51; word-break: break-all; }
 `
 
     function AllSessionsIcon({ size }) {
@@ -563,6 +632,10 @@ window.__ModuleLoader__.load({
         const [zedThreads, setZedThreads] = useState({})
         const [archivedIds, setArchivedIds] = useState(() => archivedSetOf(services.workspaces))
         const [confirmRequest, setConfirmRequest] = useState(null)
+        // Deletion is a two-step confirmation; the second dialog is the last gate.
+        const [deleteRequest, setDeleteRequest] = useState(null)
+        const [hiddenIds, setHiddenIds] = useState(loadDeletedIds)
+        const [notice, setNotice] = useState('')
         const [archivedFilter, setArchivedFilter] = useState('all')
         // Workspaces start collapsed; the tools row expands/collapses all of them.
         const [expandedDirs, setExpandedDirs] = useState({})
@@ -864,6 +937,7 @@ window.__ModuleLoader__.load({
             const row = list.byId ? list.byId[id] : undefined
             if (!row) continue
             if (row.origin === 'subagent') continue
+            if (hiddenIds.has(id)) continue
             all.push(row)
           }
           const describe = (row) => {
@@ -896,7 +970,7 @@ window.__ModuleLoader__.load({
             if (matched) filtered.push({ row, ...info })
           }
           return filtered.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-        }, [list, needle, contentHits, zedThreads])
+        }, [list, needle, contentHits, zedThreads, hiddenIds])
 
         const historyCounts = useMemo(() => {
           let archived = 0
@@ -973,14 +1047,14 @@ window.__ModuleLoader__.load({
         const ccRows = useMemo(() => {
           if (ccList.length === 0) return []
           if (archivedFilter === 'archived') return []
-          const filtered = needle === ''
+          const filtered = (needle === ''
             ? ccList
             : ccList.filter((session) => (session.title || '').toLowerCase().includes(needle)
               || (session.cwd || '').toLowerCase().includes(needle)
               || String(session.id).toLowerCase().includes(needle)
-              || Object.prototype.hasOwnProperty.call(contentHits, session.id))
+              || Object.prototype.hasOwnProperty.call(contentHits, session.id))).filter((session) => !hiddenIds.has(session.id))
           return [...filtered].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-        }, [ccList, needle, contentHits, archivedFilter])
+        }, [ccList, needle, contentHits, archivedFilter, hiddenIds])
 
         const copyResume = useCallback((session) => {
           const command = resumeCommand(session, ccCli)
@@ -1148,6 +1222,48 @@ window.__ModuleLoader__.load({
           }
         }, [confirmRequest])
 
+        // Step 1 only promotes the dialog to its second, final confirmation;
+        // nothing touches the disk until the user confirms step 2.
+        const runDelete = useCallback(async () => {
+          const request = deleteRequest
+          if (!request) return
+          if (request.running || request.current) return
+          if (request.stage === 1) {
+            setDeleteRequest({ ...request, stage: 2 })
+            return
+          }
+          setActionError('')
+          setNotice('')
+          try {
+            const response = await fetch('/plugins/dsh-zed-cc-workbench/delete', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ kind: request.kind, id: request.id }),
+            })
+            let payload = {}
+            try { payload = await response.json() } catch {}
+            if (!response.ok) {
+              // Keep the dialog open so the failure stays attached to the action
+              // the user just confirmed; nothing is hidden or changed locally.
+              if (response.status === 409) setActionError(t('deleteBusy'))
+              else if (response.status === 401 || response.status === 403) setActionError(t('deleteUnauthorized'))
+              else if (response.status === 503) setActionError(t('deleteUnavailable'))
+              else setActionError(t('deleteFailed') + (payload && payload.error ? payload.error : `HTTP ${response.status}`))
+              return
+            }
+            setDeleteRequest(null)
+            setHiddenIds((previous) => {
+              const next = new Set(previous)
+              next.add(request.id)
+              saveDeletedIds(next)
+              return next
+            })
+            setNotice(t('deleteDone') + (payload && payload.trashedTo ? payload.trashedTo : ''))
+          } catch (error) {
+            setActionError(t('deleteFailed') + (error && error.message ? error.message : String(error)))
+          }
+        }, [deleteRequest, t])
+
         const dirShort = (dir) => {
           const cleaned = String(dir || '').replace(/[\\/]+$/, '')
           const parts = cleaned.split(/[\\/]/).filter(Boolean)
@@ -1161,6 +1277,13 @@ window.__ModuleLoader__.load({
           const recent = Boolean(options && options.recent)
           const showDir = Boolean(options && options.showDir)
           const archived = archivedIds.has(row.id)
+          const isCurrentSession = String(row.id) === String(currentSessionId(services) || '')
+          const deleteBlocked = Boolean(row.running) || isCurrentSession
+          const deleteHint = row.running
+            ? t('deleteRunningNote')
+            : isCurrentSession
+              ? t('deleteCurrentNote')
+              : t('del')
           const snippet = Object.prototype.hasOwnProperty.call(contentHits, row.id) ? contentHits[row.id] : ''
           const tooltip = [
             title,
@@ -1193,16 +1316,31 @@ window.__ModuleLoader__.load({
           h('span', { className: 'all-sessions-status', 'data-running': row.running ? 'true' : 'false' },
             row.running ? t('running') : t('stopped')),
           h('span', { className: 'all-sessions-meta' }, `${formatWhen(updatedAt || row.updatedAt)} · ${shortId(row.id)}`),
-          h('button', {
-            type: 'button',
-            className: 'all-sessions-action',
-            title: archived ? t('unarchive') : t('archive'),
-            onClick: (event) => {
-              event.stopPropagation()
-              setActionError('')
-              setConfirmRequest({ kind: archived ? 'unarchive' : 'archive', row, title })
-            },
-          }, archived ? t('unarchive') : t('archive')))
+          h('span', { className: 'all-sessions-actions' },
+            h('button', {
+              type: 'button',
+              className: 'all-sessions-action',
+              title: archived ? t('unarchive') : t('archive'),
+              onClick: (event) => {
+                event.stopPropagation()
+                setActionError('')
+                setConfirmRequest({ kind: archived ? 'unarchive' : 'archive', row, title })
+              },
+            }, archived ? t('unarchive') : t('archive')),
+            h('button', {
+              type: 'button',
+              className: 'all-sessions-action',
+              'data-danger': 'true',
+              title: deleteHint,
+              disabled: deleteBlocked,
+              onClick: (event) => {
+                event.stopPropagation()
+                if (deleteBlocked) return
+                setActionError('')
+                setNotice('')
+                setDeleteRequest({ kind: 'dsh', id: row.id, title, running: Boolean(row.running), current: isCurrentSession, stage: 1 })
+              },
+            }, t('del'))))
         }
 
         const renderCcRow = (session) => {
@@ -1238,15 +1376,30 @@ window.__ModuleLoader__.load({
               session.cwd ? h('span', { className: 'all-sessions-dir-tag', title: session.cwd }, dirShort(session.cwd)) : null),
             snippet ? h('span', { className: 'all-sessions-snippet' }, t('contentSnippet') + snippet) : null),
           h('span', { className: 'all-sessions-meta' }, `${formatWhen(session.updatedAt)} · ${shortId(session.id)}`),
-          h('button', {
-            type: 'button',
-            className: 'all-sessions-action',
-            title: t('ccCopy'),
-            onClick: (event) => {
-              event.stopPropagation()
-              copyResume(session)
-            },
-          }, copied ? t('ccCopied') : t('ccCopy')))
+          h('span', { className: 'all-sessions-actions' },
+            h('button', {
+              type: 'button',
+              className: 'all-sessions-action',
+              title: t('ccCopy'),
+              onClick: (event) => {
+                event.stopPropagation()
+                copyResume(session)
+              },
+            }, copied ? t('ccCopied') : t('ccCopy')),
+            h('button', {
+              type: 'button',
+              className: 'all-sessions-action',
+              'data-danger': 'true',
+              title: ccTerminal && ccTerminal.id === session.id ? t('deleteCurrentNote') : t('del'),
+              disabled: Boolean(ccTerminal && ccTerminal.id === session.id),
+              onClick: (event) => {
+                event.stopPropagation()
+                if (ccTerminal && ccTerminal.id === session.id) return
+                setActionError('')
+                setNotice('')
+                setDeleteRequest({ kind: 'cc', id: session.id, title: label, running: false, current: false, stage: 1 })
+              },
+            }, t('del'))))
         }
 
         const ccCount = ccList.length
@@ -1374,6 +1527,40 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', 'data-primary': 'true', onClick: () => { void runConfirmed() } }, t('confirm')))))
         }
 
+        let deleteDialog = null
+        if (deleteRequest) {
+          const first = deleteRequest.stage === 1
+          const blocked = Boolean(deleteRequest.running) || Boolean(deleteRequest.current)
+          const blockedNote = deleteRequest.running
+            ? t('deleteRunningNote')
+            : deleteRequest.current
+              ? t('deleteCurrentNote')
+              : ''
+          deleteDialog = h('div', {
+            className: 'all-sessions-overlay',
+            onClick: () => setDeleteRequest(null),
+          },
+          h('div', {
+            className: 'all-sessions-dialog',
+            role: 'dialog',
+            'aria-modal': 'true',
+            onClick: (event) => event.stopPropagation(),
+          },
+          h('div', { className: 'all-sessions-dialog-title' }, first ? t('deleteTitle') : t('deleteTitle2')),
+          h('div', { className: 'all-sessions-dialog-body' },
+            `${first ? t('deleteBody') : t('deleteBody2')}「${deleteRequest.title}」？`),
+          blockedNote ? h('div', { className: 'all-sessions-dialog-note' }, blockedNote) : null,
+          h('div', { className: 'all-sessions-dialog-actions' },
+            h('button', { type: 'button', onClick: () => setDeleteRequest(null) }, t('cancel')),
+            h('button', {
+              type: 'button',
+              'data-primary': first ? 'true' : 'false',
+              'data-danger': first ? 'false' : 'true',
+              disabled: blocked,
+              onClick: () => { void runDelete() },
+            }, first ? t('continue') : t('confirmDelete')))))
+        }
+
         return h('div', { className: 'all-sessions-page' },
           h('style', null, css),
           h('div', { className: 'all-sessions-main' },
@@ -1383,6 +1570,7 @@ window.__ModuleLoader__.load({
               tools,
               failure ? h('div', { className: 'all-sessions-error' }, failure) : null,
               actionError ? h('div', { className: 'all-sessions-error' }, actionError) : null,
+              notice ? h('div', { className: 'all-sessions-notice' }, notice) : null,
               hint),
             h('div', { className: 'all-sessions-scroll' }, ...body)),
           ccTerminal ? h('div', { className: 'all-sessions-terminal' },
@@ -1395,7 +1583,8 @@ window.__ModuleLoader__.load({
                 onClick: () => setCcTerminal(null),
               }, '关闭')),
             h('div', { className: 'all-sessions-terminal-host', ref: terminalHostRef })) : null,
-          dialog)
+          dialog,
+          deleteDialog)
       }
       return AllSessionsPage
     }

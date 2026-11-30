@@ -7,7 +7,8 @@ A DeepSeek Harness (DSH) bundle that adds a **session workbench** page to the le
 - **Cross-workspace overview**: grouped by working directory, collapsible groups, "recently opened", running/stopped status.
 - **Zed rename sync**: the Host mirrors Zed's `sidebar_threads` table (rename override first), so a thread renamed in Zed shows the same name here.
 - **Chinese-friendly search**: in-browser substring search over a compact Host-built digest (user text, assistant text, tool-call name + arguments). No DSH search index required, so legacy session logs cannot block it.
-- **Archive / unarchive** behind a confirmation dialog (`ctx.uiWorkspace.archiveSession`). No delete action.
+- **Archive / unarchive** behind a confirmation dialog (`ctx.uiWorkspace.archiveSession`).
+- **Delete sessions** (DSH and Claude Code) with **two confirmation dialogs**: the storage moves to `~/.dsh/storages/deleted-sessions/` so it can be recovered by hand; running sessions are refused.
 - **Claude Code sessions**: lists `~/.claude/projects` sessions with their surface (CLI / VS Code / Zed) and resumes one in an embedded terminal (xterm) inside the page: `claude --resume <id>`.
 
 ## Install
@@ -31,7 +32,7 @@ See [docs/INSTALL.zh.md](docs/INSTALL.zh.md) for a Chinese walkthrough.
 
 ## How it works
 
-- Host half (`index.js`): mirrors Zed titles, builds a search digest from DSH session logs, and scans `~/.claude/projects` for Claude Code sessions.
+- Host half (`index.js`): mirrors Zed titles, builds a search digest from DSH session logs, scans `~/.claude/projects` for Claude Code sessions, and serves `POST /plugins/dsh-zed-cc-workbench/delete` behind the DSH connection fence.
 - Client half (`client.js`): renders the page, reads Host projections through `workspaceFiles`, polls the session catalog, and mounts the embedded terminal through `webTerminals`.
 
 Data written by the Host lives under `<DSH_HOME>/storages/`:
@@ -50,7 +51,7 @@ Conversation text is stored there in plain text to make search fast; no session 
 - DSH hides its own right sidebar while a global page is shown, so the terminal is embedded in this page instead of the right sidebar.
 - Windows-first paths: Claude CLI resolution and Zed database locations are handled per platform, but only Windows was verified in depth.
 - Depends on internal DSH client services (`sidebar.panellist`, `main` slot, `webTerminals`, `workspaceFiles`); a DSH release may require updates.
-- No delete action: DSH's session persistence seam has no delete interface.
+- No hard delete: DSH's session persistence seam has no delete interface, so deleting moves the session storage (or Claude Code transcript) into a recycle folder instead of erasing it. DSH may keep showing the entry until it restarts.
 
 ## License
 

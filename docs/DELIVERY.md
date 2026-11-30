@@ -49,7 +49,7 @@
   - Host 的 Zed 数据库路径按 `process.platform` 分支（Windows / macOS / Linux）。
   - CC 恢复命令按 cwd 形态生成：Windows 用 `cd /d`，macOS/Linux 用 `cd`。
   - 修正：`workspaceFiles.stat(<home>/.dsh)` 对目录探测不可靠，曾导致升级后 CC 区/标题同步整体消失；已改为多路探测。
-- 产出 tarball：`dsh-session-workbench-1.9.0.tgz`（100.3 KB，12 个文件，sha256 `C8CD8E92…8E9CAA83`）；旧版包已删除，避免误发。
+- 产出 tarball：`dsh-zed-cc-workbench-2.0.0.tgz`（105.2 KB，13 个文件，sha256 `4BA4E7A6…B66522748`）；旧版包已删除，避免误发。
 - 安装步骤见 `docs/INSTALL.zh.md`：`dsh plugin --profile desktop add <tgz>` → 在 `dsh.profile.bundles` 加 `@local/all-sessions`（或设置页启用）→ 重启 DSH。
 - 已在临时 npm 项目中验证 tarball 可安装、文件齐全；未修改本机 desktop profile。
 
@@ -104,7 +104,7 @@
 在 DSH 左侧栏提供「全部会话」页，让本机所有 DSH 会话（包括 Zed ACP 起的会话）可跨工作目录查看、搜索、打开，并满足：
 
 1. 显示的名字与 Zed 里改过的线程名一致；
-2. 每行有「归档 / 取消归档」，点击先确认再执行（不做物理删除）；
+2. 每行有「归档 / 取消归档」，点击先确认再执行；另有「删除」，两次确认后把会话存储移入本地回收站（可手工恢复）；
 3. 显示当前会话运行状态（运行中 / 已停止）。
 
 ## 2. 实现要点
@@ -173,7 +173,7 @@ inject: ['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'workspaces', '
 
   隔离会把旧会话目录移到 `~/.dsh/sessions-quarantine/<时间戳>/`，可一键还原；副作用是这些旧会话暂时从列表消失。
 
-- 物理删除会话未实现（DSH 持久化层没有删除接口），归档可恢复。
+- 删除会话按「移动到回收站」实现（DSH 持久化层没有删除接口）：两次确认后移动到 `~/.dsh/storages/deleted-sessions/<时间戳>/<会话id>/`，运行中/当前正在查看的会话拒绝删除。
 
 ## 6. 验收清单
 

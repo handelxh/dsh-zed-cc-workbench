@@ -23,5 +23,5 @@ Adds a global **Session workbench** page to the left sidebar. It lists every Ses
 - Subagent-origin Sessions follow the sidebar rule and are hidden.
 - Archived Sessions still appear in the list (marked) so they can be unarchived.
 - Message-text search depends on the Host enabling its content index (`session-query-sqlite` `openAt: first-search` or `startup`). When the index is off, the page shows the metadata-only hint.
-- There is no delete action: DSH's persistence seam exposes no delete interface. Use archive instead.
+- Deleting a session asks for confirmation twice, then moves its storage (or the Claude Code transcript) to `~/.dsh/storages/deleted-sessions/<timestamp>/<session-id>/`; restore it by moving it back. Running sessions, the session currently shown, and sessions with a terminal open in the page cannot be deleted. A Claude Code process running outside DSH cannot be detected reliably; the transcript is still moved and stays recoverable from the recycle folder, and a locked file is refused as busy.
 - Zed titles refresh at the projection poll interval (5 s) and only while the Host half or a connected ACP proxy keeps the projection fresh.

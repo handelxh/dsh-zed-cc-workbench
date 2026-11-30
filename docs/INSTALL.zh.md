@@ -41,7 +41,7 @@
 - `%LOCALAPPDATA%\Zed\db\0-stable\db.sqlite`：只读，仅用于同步 Zed 线程标题（Zed 未安装则跳过）
 - `%USERPROFILE%\.claude\projects`：只读，用于列出/搜索 Claude Code 会话（未安装 Claude Code 则跳过）
 
-插件**不会修改**任何会话文件；归档操作走 DSH 自带 API（可恢复）；没有删除功能。
+插件**不会修改**会话内容；归档走 DSH 自带 API（可恢复）。删除会把会话存储（或 Claude Code 转录）移动到 `~/.dsh/storages/deleted-sessions/<时间戳>/<会话id>/`，把它移回原位置即可恢复；运行中的会话和当前正在查看的会话不允许删除，外部正在运行的 Claude Code 进程无法可靠探测（删除仍按移动处理，数据可从回收站恢复），DSH 侧边栏可能要到重启后才不再显示它。
 
 ## 卸载
 

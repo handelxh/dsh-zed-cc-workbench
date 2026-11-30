@@ -1,6 +1,6 @@
 {
   "name": "dsh-zed-cc-workbench",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": false,
   "license": "MIT",
   "repository": {
@@ -20,6 +20,9 @@
     "claude-code"
   ],
   "type": "module",
+  "scripts": {
+    "test": "node --test _test/delete-session.test.mjs _test/delete-route.test.mjs"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
