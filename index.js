@@ -820,6 +820,17 @@ export function installDeleteRoute(ctx, deps = {}) {
           return;
         }
 
+        // Drop the row from the live session catalog. The client listens to this
+        // event and removes the Session without waiting for a Host restart; a
+        // gateway that refuses the event leaves the documented restart fallback.
+        if (kind === 'dsh') {
+          try {
+            ctx.emit?.('api-session/removed', id);
+          } catch (error) {
+            ctx.logger?.warn?.(`all-sessions: could not emit session removal for ${id}: ${String(error)}`);
+          }
+        }
+
         // Drop the session from the search digests; failure here must not undo
         // a successful move.
         try {

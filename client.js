@@ -238,6 +238,7 @@ window.__ModuleLoader__.load({
         deleteCurrentNote: '这是当前正在查看的会话，请先切换到其他会话再删除。',
         deleteRunningNote: '该会话正在运行，不能删除；请先停止后再试。',
         deleteDone: '已删除，可在回收站找回：',
+        deleteRestartHint: '（若侧边栏仍显示该会话，重启 DSH 即可）',
         deleteBusy: '会话存储被占用（DSH 可能仍持有文件句柄），请完全退出并重启 DSH 后再删。',
         deleteUnauthorized: '未授权：请重新登录 DSH 后再试。',
         deleteUnavailable: '无法确认会话是否在运行（Host 的 agent 注册表不可用），已拒绝删除；请重启 DSH 后再试。',
@@ -309,6 +310,7 @@ window.__ModuleLoader__.load({
         deleteCurrentNote: 'This is the session you are viewing; switch to another session before deleting.',
         deleteRunningNote: 'This session is running; stop it before deleting.',
         deleteDone: 'Deleted. Recover it from: ',
+        deleteRestartHint: ' (if the sidebar still lists it, restart DSH)',
         deleteBusy: 'The session storage is in use (DSH may still hold a file handle). Quit and restart DSH, then retry.',
         deleteUnauthorized: 'Not authorized: sign in to DSH again and retry.',
         deleteUnavailable: 'Cannot confirm whether the session is running (the Host agent registry is unavailable), so the delete was refused. Restart DSH and retry.',
@@ -1258,7 +1260,7 @@ window.__ModuleLoader__.load({
               saveDeletedIds(next)
               return next
             })
-            setNotice(t('deleteDone') + (payload && payload.trashedTo ? payload.trashedTo : ''))
+            setNotice(t('deleteDone') + (payload && payload.trashedTo ? payload.trashedTo : '') + t('deleteRestartHint'))
           } catch (error) {
             setActionError(t('deleteFailed') + (error && error.message ? error.message : String(error)))
           }

@@ -12,9 +12,11 @@ import { EventEmitter } from 'node:events';
 
 function makeHarness({ rejection, agents } = {}) {
   const warnings = [];
-  const harness = { route: null, ctx: null, warnings };
+  const events = [];
+  const harness = { route: null, ctx: null, warnings, events };
   harness.ctx = {
     logger: { warn(message) { warnings.push(String(message)); }, info() {} },
+    emit(name, ...args) { events.push([name, ...args]); },
     get(name) {
       if (name === 'webServer' || name === 'httpServer') return { register: (route) => { harness.route = route; } };
       if (name === 'connection') return { requestRejection: () => rejection };
@@ -164,6 +166,8 @@ test('route moves an existing DSH session into the trash and drops it from the d
     assert.equal(digest.includes('session-del'), false, 'deleted session must leave the digest');
     assert.equal(digest.includes('alpha-unique'), false, 'deleted text must leave the digest');
     assert.equal(digest.includes('session-keep'), true, 'remaining session must stay in the digest');
+    assert.equal(harness.events.some(([name, id]) => name === 'api-session/removed' && id === 'session-del'), true,
+      'the live catalog must be told the session disappeared');
   });
 });
 
@@ -231,6 +235,8 @@ test('route moves a Claude Code transcript into the trash and keeps its extensio
     assert.equal(fs.existsSync(transcript), false);
     assert.equal(path.basename(result.body.trashedTo), `${id}.jsonl`);
     assert.equal(fs.existsSync(result.body.trashedTo), true);
+    assert.equal(harness.events.some(([name]) => name === 'api-session/removed'), false,
+      'Claude Code sessions are not part of the DSH catalog');
   });
 });
 
