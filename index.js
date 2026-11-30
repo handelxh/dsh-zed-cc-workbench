@@ -698,6 +698,34 @@ function readJsonBody(req) {
   });
 }
 
+/**
+ * Remove a resident Session from the Host store. `Session` itself has no
+ * detach method: the store keeps entries in a private map and each entry owns
+ * the detach capability, so the entry is reached through that map. A Session
+ * that is not resident (cold, file-backed) returns 'not-resident'.
+ */
+function detachResidentSession(ctx, sessionId) {
+  let sessions;
+  try {
+    sessions = ctx.get('sessions');
+  } catch {
+    return 'no-service';
+  }
+  if (!sessions) return 'no-service';
+  try {
+    const store = sessions.store;
+    const entry = store && typeof store.get === 'function' ? store.get(sessionId) : undefined;
+    if (entry && typeof entry.detach === 'function') {
+      entry.detach();
+      return 'detached';
+    }
+  } catch (error) {
+    ctx.logger?.warn?.(`all-sessions: detach failed for ${sessionId}: ${String(error)}`);
+    return 'failed';
+  }
+  return 'not-resident';
+}
+
 function runningAgent(ctx, sessionId) {
   let agents;
   try {
@@ -828,13 +856,7 @@ export function installDeleteRoute(ctx, deps = {}) {
         // which the controller forwards as api-session/removed. The explicit
         // emit below covers a Session that was never resident.
         if (kind === 'dsh') {
-          try {
-            const sessions = ctx.get('sessions');
-            const live = sessions && typeof sessions.get === 'function' ? sessions.get(id) : undefined;
-            live?.detach?.();
-          } catch (error) {
-            ctx.logger?.warn?.(`all-sessions: could not detach session ${id}: ${String(error)}`);
-          }
+          detachResidentSession(ctx, id);
           try {
             ctx.emit?.('api-session/removed', id);
           } catch (error) {

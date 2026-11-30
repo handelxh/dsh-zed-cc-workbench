@@ -334,21 +334,34 @@ test('a duplicate route registration is logged instead of aborting activation', 
   assert.equal(warnings.some((message) => /duplicate|registration failed/i.test(message)), true);
 });
 
-test('route detaches a resident session so the next baseline cannot resurrect it', async () => {
+test('route detaches a resident session through the store entry', async () => {
   await withHome(tempHome(), async (home) => {
     writeSession(home, 'session-resident', 'text');
     let detached = 0;
+    const entries = new Map([['session-resident', { detach() { detached += 1; } }]]);
     const harness = makeHarness({ agents: { get: () => ({ status: 'idle' }) } });
     const original = harness.ctx.get;
     harness.ctx.get = (name) => {
-      if (name === 'sessions') return { get: (id) => (id === 'session-resident' ? { detach() { detached += 1; } } : undefined) };
+      if (name === 'sessions') return { store: entries };
       return original(name);
     };
     installDeleteRoute(harness.ctx)();
     const result = await callRoute(harness.route, { kind: 'dsh', id: 'session-resident' });
     assert.equal(result.status, 200);
-    assert.equal(detached, 1, 'the resident session must be detached from the live store');
+    assert.equal(detached, 1, 'the resident session entry must be detached once');
     assert.equal(harness.events.some(([name, id]) => name === 'api-session/removed' && id === 'session-resident'), true);
+  });
+});
+
+test('route tolerates a session store without internals', async () => {
+  await withHome(tempHome(), async (home) => {
+    writeSession(home, 'session-cold', 'text');
+    const harness = makeHarness({});
+    const original = harness.ctx.get;
+    harness.ctx.get = (name) => (name === 'sessions' ? { get: () => undefined } : original(name));
+    installDeleteRoute(harness.ctx)();
+    const result = await callRoute(harness.route, { kind: 'dsh', id: 'session-cold' });
+    assert.equal(result.status, 200);
   });
 });
 
