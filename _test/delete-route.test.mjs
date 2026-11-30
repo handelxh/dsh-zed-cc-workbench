@@ -334,6 +334,24 @@ test('a duplicate route registration is logged instead of aborting activation', 
   assert.equal(warnings.some((message) => /duplicate|registration failed/i.test(message)), true);
 });
 
+test('route detaches a resident session so the next baseline cannot resurrect it', async () => {
+  await withHome(tempHome(), async (home) => {
+    writeSession(home, 'session-resident', 'text');
+    let detached = 0;
+    const harness = makeHarness({ agents: { get: () => ({ status: 'idle' }) } });
+    const original = harness.ctx.get;
+    harness.ctx.get = (name) => {
+      if (name === 'sessions') return { get: (id) => (id === 'session-resident' ? { detach() { detached += 1; } } : undefined) };
+      return original(name);
+    };
+    installDeleteRoute(harness.ctx)();
+    const result = await callRoute(harness.route, { kind: 'dsh', id: 'session-resident' });
+    assert.equal(result.status, 200);
+    assert.equal(detached, 1, 'the resident session must be detached from the live store');
+    assert.equal(harness.events.some(([name, id]) => name === 'api-session/removed' && id === 'session-resident'), true);
+  });
+});
+
 test('route does not register twice on repeated service events', async () => {
   const harness = makeHarness({});
   let registrations = 0;

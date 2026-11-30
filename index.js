@@ -822,10 +822,19 @@ export function installDeleteRoute(ctx, deps = {}) {
           return;
         }
 
-        // Drop the row from the live session catalog. The client listens to this
-        // event and removes the Session without waiting for a Host restart; a
-        // gateway that refuses the event leaves the documented restart fallback.
+        // Drop the row from the live session catalog. A resident (stopped but
+        // still held) Session keeps the Host list returning it after every
+        // baseline pull, so detach it first; detach also emits session/disposed,
+        // which the controller forwards as api-session/removed. The explicit
+        // emit below covers a Session that was never resident.
         if (kind === 'dsh') {
+          try {
+            const sessions = ctx.get('sessions');
+            const live = sessions && typeof sessions.get === 'function' ? sessions.get(id) : undefined;
+            live?.detach?.();
+          } catch (error) {
+            ctx.logger?.warn?.(`all-sessions: could not detach session ${id}: ${String(error)}`);
+          }
           try {
             ctx.emit?.('api-session/removed', id);
           } catch (error) {
