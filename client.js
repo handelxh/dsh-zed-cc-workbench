@@ -243,6 +243,17 @@ window.__ModuleLoader__.load({
         deleteUnauthorized: '未授权：请重新登录 DSH 后再试。',
         deleteUnavailable: '无法确认会话是否在运行（Host 的 agent 注册表不可用），已拒绝删除；请重启 DSH 后再试。',
         deleteFailed: '删除失败：',
+        ccSelectMode: '多选',
+        ccSelectCancel: '退出多选',
+        ccSelectAll: '全选当前列表',
+        ccSelectClear: '清空选择',
+        ccDeleteSelected: '删除所选 {n} 个',
+        bulkDeleted: '已删除 {ok} 个会话，可在回收站找回；失败 {failed} 个。',
+        bulkRunning: '删除批量会话时遇到失败，请稍后重试。',
+        deleteBulkBody: '把所选 {n} 个 CC 会话的本地存储移动到回收站目录（~/.dsh/storages/deleted-sessions）。确定继续',
+        deleteBulkBody2: '这是最后一次确认。将删除 {n} 个会话，删除后不会自动恢复，需要时可到回收站目录手工还原。确认删除',
+        deleteBulkTitle: '批量删除 CC 会话（第 1 步，共 2 步）',
+        deleteBulkTitle2: '再次确认批量删除',
         actionFailed: '操作失败：',
         openFailed: '无法打开该会话：',
         unknownDir: '（未记录工作目录）',
@@ -315,6 +326,17 @@ window.__ModuleLoader__.load({
         deleteUnauthorized: 'Not authorized: sign in to DSH again and retry.',
         deleteUnavailable: 'Cannot confirm whether the session is running (the Host agent registry is unavailable), so the delete was refused. Restart DSH and retry.',
         deleteFailed: 'Delete failed: ',
+        ccSelectMode: 'Select',
+        ccSelectCancel: 'Exit selection',
+        ccSelectAll: 'Select all listed',
+        ccSelectClear: 'Clear selection',
+        ccDeleteSelected: 'Delete {n} selected',
+        bulkDeleted: 'Deleted {ok} sessions (recoverable from the trash); {failed} failed.',
+        bulkRunning: 'Some sessions could not be deleted; try again later.',
+        deleteBulkBody: 'Move the local storage of the {n} selected CC sessions to the trash directory (~/.dsh/storages/deleted-sessions). Continue',
+        deleteBulkBody2: 'Final confirmation. {n} sessions will be deleted; they are not restored automatically, but can be recovered from the trash directory by hand.',
+        deleteBulkTitle: 'Delete CC sessions (step 1 of 2)',
+        deleteBulkTitle2: 'Confirm bulk delete',
         actionFailed: 'Action failed: ',
         openFailed: 'Could not open the session: ',
         unknownDir: '(no working directory recorded)',
@@ -371,6 +393,10 @@ window.__ModuleLoader__.load({
   font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer; opacity: .72; }
 .all-sessions-tool-button:hover { opacity: 1; background: color-mix(in oklab, currentColor 5%, transparent); }
 .all-sessions-tool-button:disabled { opacity: .32; cursor: default; }
+.all-sessions-tool-danger { color: #e06c75; border-color: color-mix(in srgb, #e06c75 45%, transparent); }
+.all-sessions-check { flex: none; margin: 0 2px 0 0; accent-color: #3b82f6; cursor: pointer; }
+.all-sessions-row-selected { background: color-mix(in srgb, #3b82f6 12%, transparent) !important; }
+.all-sessions-row-selected:hover { background: color-mix(in srgb, #3b82f6 18%, transparent) !important; }
 .all-sessions-recent { margin: 2px 0 8px; }
 .all-sessions-recent-head { display: flex; align-items: center; gap: 8px; padding: 8px 4px;
   border-bottom: 1px solid color-mix(in oklab, currentColor 10%, transparent);
@@ -628,6 +654,14 @@ window.__ModuleLoader__.load({
         const [ccSessions, setCcSessions] = useState(undefined)
         const [ccMessages, setCcMessages] = useState(undefined)
         const [ccShowAll, setCcShowAll] = useState(false)
+        const [ccSelectMode, setCcSelectMode] = useState(false)
+        const [ccSelected, setCcSelected] = useState(() => new Set())
+        const toggleCcSelected = (id) => setCcSelected((previous) => {
+          const next = new Set(previous)
+          if (next.has(id)) next.delete(id)
+          else next.add(id)
+          return next
+        })
         const [copiedId, setCopiedId] = useState('')
         const [ccTerminal, setCcTerminal] = useState(null)
         const terminalHostRef = useRef(null)
@@ -1234,6 +1268,41 @@ window.__ModuleLoader__.load({
             setDeleteRequest({ ...request, stage: 2 })
             return
           }
+          if (request.kind === 'cc-bulk') {
+            setActionError('')
+            setNotice('')
+            const ids = Array.isArray(request.ids) ? request.ids : []
+            let ok = 0
+            const failed = []
+            for (const id of ids) {
+              try {
+                const response = await fetch('/plugins/dsh-zed-cc-workbench/delete', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ kind: 'cc', id }),
+                })
+                if (!response.ok) {
+                  failed.push(id)
+                  continue
+                }
+                ok += 1
+              } catch {
+                failed.push(id)
+              }
+            }
+            setDeleteRequest(null)
+            setCcSelected(new Set())
+            setCcSelectMode(false)
+            setHiddenIds((previous) => {
+              const next = new Set(previous)
+              for (const id of ids) if (!failed.includes(id)) next.add(id)
+              saveDeletedIds(next)
+              return next
+            })
+            setNotice(t('bulkDeleted').replace('{ok}', String(ok)).replace('{failed}', String(failed.length)) + t('deleteRestartHint'))
+            if (failed.length > 0) setActionError(t('bulkRunning'))
+            return
+          }
           setActionError('')
           setNotice('')
           try {
@@ -1359,20 +1428,38 @@ window.__ModuleLoader__.load({
           const snippet = contentHits[session.id]
           const copied = copiedId === session.id
           const label = session.title || t('ccUntitled')
+          const checked = ccSelected.has(session.id)
           return h('div', {
             key: `cc:${session.id}`,
-            className: 'all-sessions-row all-sessions-cc-row',
+            className: 'all-sessions-row all-sessions-cc-row' + (ccSelectMode ? ' all-sessions-select-mode' : '') + (checked ? ' all-sessions-row-selected' : ''),
             role: 'button',
             tabIndex: 0,
-            title: `${label}\n${session.cwd || ''}\n${session.id}\n${t('ccCopy')}`,
-            onClick: () => { void openCcTerminal(session) },
+            title: `${label}\n${session.cwd || ''}\n${session.id}\n${ccSelectMode ? t('ccSelectMode') : t('ccCopy')}`,
+            onClick: () => {
+              if (ccSelectMode) {
+                toggleCcSelected(session.id)
+                return
+              }
+              void openCcTerminal(session)
+            },
             onKeyDown: (event) => {
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault()
-                void openCcTerminal(session)
+                if (ccSelectMode) toggleCcSelected(session.id)
+                else void openCcTerminal(session)
               }
             },
           },
+          ccSelectMode
+            ? h('input', {
+              type: 'checkbox',
+              className: 'all-sessions-check',
+              checked,
+              'aria-label': label,
+              onClick: (event) => event.stopPropagation(),
+              onChange: () => toggleCcSelected(session.id),
+            })
+            : null,
           h('span', { className: 'all-sessions-label' },
             h('span', null,
               label,
@@ -1478,6 +1565,7 @@ window.__ModuleLoader__.load({
         }
         if (ccRows.length > 0) {
           const ccVisible = ccShowAll ? ccRows : ccRows.slice(0, CC_SHOW_LIMIT)
+          const selectedCount = ccVisible.filter((session) => ccSelected.has(session.id)).length
           body.push(h('div', { key: 'cc', className: 'all-sessions-cc' },
             h('div', { className: 'all-sessions-cc-head' },
               h('span', null, t('ccSection')),
@@ -1488,7 +1576,46 @@ window.__ModuleLoader__.load({
                   className: 'all-sessions-tool-button',
                   onClick: () => setCcShowAll((value) => !value),
                 }, ccShowAll ? t('ccShowLess') : t('ccShowAll'))
-                : null),
+                : null,
+              h('span', { className: 'all-sessions-tools-spacer' }),
+              ccSelectMode
+                ? h('span', { className: 'all-sessions-note' }, `${selectedCount}/${ccVisible.length}`)
+                : null,
+              ccSelectMode
+                ? h('button', {
+                  type: 'button',
+                  className: 'all-sessions-tool-button',
+                  onClick: () => setCcSelected(new Set(ccVisible.map((session) => session.id))),
+                }, t('ccSelectAll'))
+                : null,
+              ccSelectMode
+                ? h('button', {
+                  type: 'button',
+                  className: 'all-sessions-tool-button',
+                  disabled: ccSelected.size === 0,
+                  onClick: () => setCcSelected(new Set()),
+                }, t('ccSelectClear'))
+                : null,
+              ccSelectMode
+                ? h('button', {
+                  type: 'button',
+                  className: 'all-sessions-tool-button all-sessions-tool-danger',
+                  disabled: ccSelected.size === 0,
+                  onClick: () => {
+                    setActionError('')
+                    setNotice('')
+                    setDeleteRequest({ kind: 'cc-bulk', ids: Array.from(ccSelected), title: '', running: false, current: false, stage: 1 })
+                  },
+                }, t('ccDeleteSelected').replace('{n}', String(ccSelected.size)))
+                : null,
+              h('button', {
+                type: 'button',
+                className: 'all-sessions-tool-button',
+                onClick: () => {
+                  setCcSelectMode((value) => !value)
+                  setCcSelected(new Set())
+                },
+              }, ccSelectMode ? t('ccSelectCancel') : t('ccSelectMode'))),
             ccVisible.map((session) => renderCcRow(session))))
         }
         for (const [dir, items] of groups) {
@@ -1535,12 +1662,20 @@ window.__ModuleLoader__.load({
         let deleteDialog = null
         if (deleteRequest) {
           const first = deleteRequest.stage === 1
+          const isBulk = deleteRequest.kind === 'cc-bulk'
+          const bulkCount = isBulk && Array.isArray(deleteRequest.ids) ? deleteRequest.ids.length : 0
           const blocked = Boolean(deleteRequest.running) || Boolean(deleteRequest.current)
           const blockedNote = deleteRequest.running
             ? t('deleteRunningNote')
             : deleteRequest.current
               ? t('deleteCurrentNote')
               : ''
+          const dialogTitle = isBulk
+            ? (first ? t('deleteBulkTitle') : t('deleteBulkTitle2'))
+            : (first ? t('deleteTitle') : t('deleteTitle2'))
+          const dialogBody = isBulk
+            ? (first ? t('deleteBulkBody') : t('deleteBulkBody2')).replace('{n}', String(bulkCount))
+            : `${first ? t('deleteBody') : t('deleteBody2')}「${deleteRequest.title}」？`
           deleteDialog = h('div', {
             className: 'all-sessions-overlay',
             onClick: () => setDeleteRequest(null),
@@ -1551,9 +1686,8 @@ window.__ModuleLoader__.load({
             'aria-modal': 'true',
             onClick: (event) => event.stopPropagation(),
           },
-          h('div', { className: 'all-sessions-dialog-title' }, first ? t('deleteTitle') : t('deleteTitle2')),
-          h('div', { className: 'all-sessions-dialog-body' },
-            `${first ? t('deleteBody') : t('deleteBody2')}「${deleteRequest.title}」？`),
+          h('div', { className: 'all-sessions-dialog-title' }, dialogTitle),
+          h('div', { className: 'all-sessions-dialog-body' }, dialogBody),
           blockedNote ? h('div', { className: 'all-sessions-dialog-note' }, blockedNote) : null,
           h('div', { className: 'all-sessions-dialog-actions' },
             h('button', { type: 'button', onClick: () => setDeleteRequest(null) }, t('cancel')),
