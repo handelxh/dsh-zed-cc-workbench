@@ -1343,7 +1343,7 @@ window.__ModuleLoader__.load({
                 if (deleteBlocked) return
                 setActionError('')
                 setNotice('')
-                setDeleteRequest({ kind: 'dsh', id: row.id, title, running: Boolean(row.running), current: isCurrentSession, stage: 1 })
+                setDeleteRequest({ kind: 'dsh', id: row.id, title, running: Boolean(row.running), current: isCurrentSession && !archived, stage: 1 })
               },
             }, t('del'))))
         }
