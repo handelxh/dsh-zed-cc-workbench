@@ -1280,10 +1280,13 @@ window.__ModuleLoader__.load({
           const showDir = Boolean(options && options.showDir)
           const archived = archivedIds.has(row.id)
           const isCurrentSession = String(row.id) === String(currentSessionId(services) || '')
-          const deleteBlocked = Boolean(row.running) || isCurrentSession
+          // The panel stays bound to the session it was opened from, and that
+          // session can later be archived. An archived row is not the session
+          // being viewed, so the host-session guard must not block deleting it.
+          const deleteBlocked = Boolean(row.running) || (isCurrentSession && !archived)
           const deleteHint = row.running
             ? t('deleteRunningNote')
-            : isCurrentSession
+            : deleteBlocked
               ? t('deleteCurrentNote')
               : t('del')
           const snippet = Object.prototype.hasOwnProperty.call(contentHits, row.id) ? contentHits[row.id] : ''
